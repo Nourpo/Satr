@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Platform-specific Unicode conversion, non-replacing filesystem handoff and Shell integration.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN

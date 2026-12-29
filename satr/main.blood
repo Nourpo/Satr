@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 namespace satr
 
 // The command line accepts a movie and optional subtitle file in either order.

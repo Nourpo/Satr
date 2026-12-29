@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 namespace satr
 
 pub fn run_tool(dir:str,args:[str])->bool needs { Desk,std.sys.Process } {

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Nourpo
+# SPDX-License-Identifier: GPL-3.0-only
+
 param([string]$Out="$PSScriptRoot\Satr-Blood.exe", [switch]$Console)
 $ErrorActionPreference='Stop'
 $env:BLOOD_CPU='generic'

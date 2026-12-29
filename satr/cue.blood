@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 namespace satr
 
 // Both preview and export use the same millisecond clock. ASS event fields are

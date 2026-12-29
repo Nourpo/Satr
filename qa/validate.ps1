@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Nourpo
+# SPDX-License-Identifier: GPL-3.0-only
+
 param(
     [Parameter(Mandatory=$true)][string]$Result,
     [ValidateSet('Any','Top','Bottom')][string]$Placement = 'Any'

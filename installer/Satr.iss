@@ -1,4 +1,7 @@
-﻿#define Version "2.2.0"
+﻿; Copyright (C) 2026 Nourpo
+; SPDX-License-Identifier: GPL-3.0-only
+
+#define Version "2.2.0"
 #ifndef MediaDir
   #error Supply the verified FFmpeg Essentials directory with /DMediaDir=...
 #endif
@@ -65,6 +68,7 @@ arabic.ClickFinish=اضغط على «إنهاء» لإغلاق معالج الت
 
 [Files]
 Source: "..\satr\Satr-Blood.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "Satr-GPLv3.txt"; Flags: ignoreversion
 Source: "{#MediaDir}\bin\ffmpeg.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "{#MediaDir}\bin\ffprobe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "{#MediaDir}\LICENSE"; DestDir: "{app}\licenses"; DestName: "FFmpeg-GPLv3.txt"; Flags: ignoreversion

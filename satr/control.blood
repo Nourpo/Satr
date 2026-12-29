@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 namespace satr
 
 priv fn between(n:i32,low:i32,high:i32)->bool { n>=low && n<high }

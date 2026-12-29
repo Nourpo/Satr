@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 #define UNICODE
 #define _UNICODE
 #define NOMINMAX

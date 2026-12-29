@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Nourpo
+// SPDX-License-Identifier: GPL-3.0-only
+
 namespace satr
 
 // All positions are logical units. The Win32 adapter scales the canvas to the display.
