@@ -132,8 +132,8 @@ pub fn available(path:str)->str needs { std.sys.Fs } {
     }
     ""
 }
-pub fn probe(path:str)->Movie needs { std.sys.Process } {
-    let c=std.sys.command("ffprobe.exe")
+pub fn probe(path:str)->Movie needs { Desk,std.sys.Process } {
+    let c=std.sys.command(tool_path("ffprobe.exe"))
     for option in ["-v","error","-protocol_whitelist","file,pipe","-show_entries","stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,channels,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=language:format=duration","-of","compact=p=1:nk=0","-i"] {
         std.sys.arg(mut c,option)
     }

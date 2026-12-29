@@ -1,5 +1,6 @@
 param([string]$Out="$PSScriptRoot\Satr-Blood.exe", [switch]$Console)
 $ErrorActionPreference='Stop'
+$env:BLOOD_CPU='generic'
 function Assert-Tool {
     if ($LASTEXITCODE -ne 0) { throw "Tool failed ($LASTEXITCODE)" }
 }

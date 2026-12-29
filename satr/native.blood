@@ -1,6 +1,7 @@
 namespace satr
 
 pub extern service Desk {
+    fn media_dir(mut buf:[u8])->i32 = "sat_media_dir"
     fn open(w:i32,h:i32,title:[u8])->i32 = "sat_open"
     fn poll(wait:i32)->i32 = "sat_poll"
     fn header(left_end:i32,right_start:i32) = "sat_header"
@@ -29,6 +30,15 @@ pub extern service Desk {
     fn edit(initial:i32,low:i32,high:i32,decimals:i32,title:[u8])->i32 = "sat_number"
     fn color(rgb:i32)->i32 = "sat_color"
     fn ticks()->i64 = "sat_ticks"
+}
+// Installed copies always use their private pair of tools. The portable
+// application keeps its original PATH lookup if no tools folder is present.
+pub fn tool_path(name:str)->str needs { Desk } {
+    let buf=Vec.filled<u8>(131072,0)
+    let n=Desk.media_dir(mut buf)
+    if n<=0 {return name.clone()}
+    let dir=std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? return name.clone()
+    std.path.join_in(.Windows,dir,name)
 }
 pub fn chosen(kind:i32)->str needs { Desk } {
     let buf=Vec.filled<u8>(131072,0)

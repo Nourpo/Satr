@@ -16,6 +16,22 @@ static wstring decodepage(const char* p, int len, int cp, int flags=0) {
 }
 static wstring wide(raw bytes, size_t n){return decodepage((const char*)bytes,(int)n,CP_UTF8,MB_ERR_INVALID_CHARS);}
 extern "C" long long sat_ticks(){ return (long long)GetTickCount64(); }
+// Derive the absolute tools path from the executable, never from a movie,
+// the process working directory, an environment variable or a shortcut.
+extern "C" int sat_media_dir(unsigned char* dest,size_t cap) {
+    wchar_t file[32768];
+    DWORD n=GetModuleFileNameW(nullptr,file,32768);
+    if (!n || n>=32768 || !dest || !cap || cap>INT_MAX) return 0;
+    wstring path(file,n);
+    auto slash=path.find_last_of(L"\\/");
+    if (slash==wstring::npos) return 0;
+    path.resize(slash+1);
+    path+=L"tools";
+    auto attr=GetFileAttributesW(path.c_str());
+    if (attr==INVALID_FILE_ATTRIBUTES || !(attr&FILE_ATTRIBUTE_DIRECTORY)) return 0;
+    return WideCharToMultiByte(CP_UTF8,0,path.data(),(int)path.length(),
+        reinterpret_cast<char*>(dest),(int)cap,nullptr,nullptr);
+}
 extern "C" int sat_commit(raw from,size_t n,raw to,size_t m){
     return MoveFileW(wide(from,n).c_str(),wide(to,m).c_str())?1:0;
 }

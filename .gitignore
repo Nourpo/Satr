@@ -1,5 +1,7 @@
 /satr/target/
 /satr/.blood/
+/installer/out/
+/installer/.deps/
 *.exe
 *.pdb
 *.obj

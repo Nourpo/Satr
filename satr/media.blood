@@ -1,7 +1,7 @@
 namespace satr
 
-pub fn run_tool(dir:str,args:[str])->bool needs { std.sys.Process } {
-    let c=std.sys.command("ffmpeg.exe")
+pub fn run_tool(dir:str,args:[str])->bool needs { Desk,std.sys.Process } {
+    let c=std.sys.command(tool_path("ffmpeg.exe"))
     std.sys.in_dir(mut c,dir)
     for opt in ["-v","error","-nostdin","-y","-protocol_whitelist","file,pipe"] { std.sys.arg(mut c,opt) }
     for item in args { std.sys.arg(mut c,item) }
@@ -45,7 +45,7 @@ pub fn internal_sub(mut s:Film,index:u64)->bool needs { Desk,std.sys.Fs,std.sys.
     let track=s.movie.tracks[index].clone()
     let path=std.path.join_in(.Windows,s.temp,"track-${track.index}.${track.ext}")
     let options=["-i",s.movie.path.clone(),"-map","0:${track.index}","-an","-vn","-dn","-c:s",track.ext.clone(),path.clone()]
-    let cmd=std.sys.command("ffmpeg.exe")
+    let cmd=std.sys.command(tool_path("ffmpeg.exe"))
     std.sys.in_dir(mut cmd,s.temp)
     for x in ["-v","error","-nostdin","-y","-protocol_whitelist","file,pipe"] {std.sys.arg(mut cmd,x)}
     for x in options {std.sys.arg(mut cmd,x)}
@@ -125,7 +125,7 @@ priv fn filter(s:Film)->str {
     f
 }
 
-priv fn prepare(s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
+priv fn prepare(s:Film)->bool needs { Desk,std.sys.Fs,std.sys.Process } {
     if s.text.is_empty() || s.times.is_empty() { return true }
     let shifted=cue_shift(s.text,styled(s.kind),s.style.delay)
     let file="lines.${s.kind}"
@@ -136,7 +136,7 @@ priv fn prepare(s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
     true
 }
 
-pub fn preview(mut s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
+pub fn preview(mut s:Film)->bool needs { Desk,std.sys.Fs,std.sys.Process } {
     if s.movie.path.is_empty() { return false }
     if !prepare(s) { s.error="تعذر تجهيز الترجمة للمعاينة."; return false }
     let pos=seconds(std.num.max(0,std.num.min(s.at,s.movie.duration-100)))
@@ -154,8 +154,8 @@ pub fn preview(mut s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
     false
 }
 
-priv fn encoder(s:Film,tmp:str)->std.sys.Command {
-    let c=std.sys.command("ffmpeg.exe")
+priv fn encoder(s:Film,tmp:str)->std.sys.Command needs { Desk } {
+    let c=std.sys.command(tool_path("ffmpeg.exe"))
     std.sys.in_dir(mut c,s.temp)
     for opt in ["-nostdin","-hide_banner","-nostats","-v","error","-n","-progress","progress.txt","-protocol_whitelist","file,pipe","-i",s.movie.path.clone(),"-map","0:${s.movie.video}","-map","0:a?","-sn","-dn","-vf",filter(s),"-c:v","libx264","-preset"] {
         std.sys.arg(mut c,opt)

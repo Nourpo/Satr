@@ -1,0 +1,23 @@
+Satr 2.2.0 for Windows x64
+
+FFmpeg and FFprobe are independent programs invoked by Satr as child processes.
+This installer contains the unmodified ffmpeg.exe and ffprobe.exe from the
+FFmpeg 9.0.2 Essentials Windows build by Gyan Doshi. They are distributed
+under GNU GPL version 3. The license, build configuration, and original
+copyright notices are supplied in this directory.
+
+FFmpeg is copyright the FFmpeg developers. See https://ffmpeg.org/.
+The complete FFmpeg source snapshot corresponding to this version is available
+at the same release as this installer, without charge:
+https://github.com/Nourpo/Satr/releases/download/v2.2.0/FFmpeg-9.0.2-source.tar.gz
+https://github.com/FFmpeg/FFmpeg/tree/946fcce07b6dcd0331c8cc609192aeff5e1924f8
+
+Upstream binary package and build information:
+https://github.com/GyanD/codexffmpeg/releases/tag/9.0.2
+https://www.gyan.dev/ffmpeg/builds/
+FFmpeg-configuration.txt lists the components and settings of this build.
+The package checksum (SHA-256) is
+4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077
+
+Satr is packaged using Inno Setup by Jordan Russell and Martijn Laan.
+https://jrsoftware.org/isinfo.php

@@ -1,6 +1,6 @@
 Package {
     name: "satr"
-    version: "2.1.0"
+    version: "2.2.0"
     entry: "satr.main"
     ffi: Ffi { symbols: ["sat_*"] }
 }
