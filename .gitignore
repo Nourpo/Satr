@@ -1,0 +1,17 @@
+/satr/target/
+/satr/.blood/
+*.exe
+*.pdb
+*.obj
+*.o
+*.log
+*.tmp
+*.zip
+*.mp4
+*.mkv
+!/qa/sample.mp4
+!/qa/embedded.mkv
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

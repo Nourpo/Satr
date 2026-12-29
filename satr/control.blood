@@ -1,0 +1,253 @@
+namespace satr
+
+priv fn between(n:i32,low:i32,high:i32)->bool { n>=low && n<high }
+priv fn hit(s:Film,x:i32,y:i32)->i32 {
+    if x<0 || y<0 || x>=720 || y>=600 { return 0 }
+    if between(y,12,56) && between(x,14,98) { return if x<56 {30} else {31} }
+    if s.stage==0 {
+        if (between(x,230,490) && between(y,475,528)) || (between(x,24,696) && between(y,68,446)) {return 1}
+    }
+    if s.stage==1 {
+        if between(x,24,696) && between(y,68,446) && !s.frame.is_empty() { return 24 }
+        if between(y,10,58) {
+            if between(x,114,238) { return 2 }
+            if between(x,348,700) { return 1 }
+        }
+        if between(y,450,496) {
+            if between(x,98,530) { return 7 }
+            if s.times.len()>1 && x>=615 { return if x<657 {5} else {6} }
+        }
+        if between(y,502,584) {
+            if s.text.is_empty() { if x>=423 { return 3 } }
+            else if x<=223 { return 4 } else if x>=248 { return 3 }
+        }
+    }
+    if s.stage==2 {
+        if between(x,114,214) && between(y,10,58) { return 2 }
+        if between(x,24,365) && between(y,392,440) { return 19 }
+        if between(x,389,700) && between(y,79,511) {
+            let id=10+(y-79)/54
+            if id==10 && !styled(s.kind) { return 0 }
+            if id>10 && id<15 && s.style.original { return 0 }
+            if id==16 && s.embedded { return 0 }
+            return id
+        }
+    }
+    if s.stage==4 {
+        if between(y,477,530) && x>=23 && x<=322 { return if x<=189 {21} else {22} }
+        if x<=185 && between(y,537,585) { return 23 }
+    }
+    0
+}
+
+priv fn next_focus(s:Film)->i32 {
+    if s.stage==0 {return 1}
+    if s.stage==4 { return if s.focus==21 {22} else if s.focus==22 {23} else {21} }
+    if s.stage==1 {
+        if s.focus==3 && !s.text.is_empty() { return 4 }
+        if s.focus==3 || s.focus==4 { return 2 }
+        if s.focus==2 { return 1 }
+        if s.focus==1 && s.times.len()>1 { return 5 }
+        if s.focus==5 { return 6 }
+        return 3
+    }
+    if s.focus==19 { return 2 }
+    for i in 0..8u64 {
+        let id=i.to_i32()+10
+        if id>s.focus && hit(s,500,96+i.to_i32()*54)==id { return id }
+    }
+    19
+}
+
+pub fn redraw(mut s:Film) needs { Desk,std.sys.Process,std.sys.Fs } {
+    let _=preview(mut s)
+}
+pub fn notify(mut s:Film) needs { Desk } {
+    s.notice=""
+    if !s.error.is_empty() {
+        Desk.msg(s.error)
+        s.error=""
+    }
+    s.hot=0
+    s.focus=0
+    paint(s)
+}
+
+pub fn open_pair(mut s:Film,first:str,second:str) needs { Desk,std.sys.Fs,std.sys.Process } {
+    let film=""
+    let sub=""
+    for p in [first.clone(),second.clone()] {
+        if p.is_empty() { continue }
+        if subfile(p) {
+            if !sub.is_empty() {s.error="اختر ملف ترجمة واحدًا فقط."; return}
+            sub=p.clone()
+        } else {
+            if !film.is_empty() {s.error="اختر فيلمًا واحدًا فقط."; return}
+            film=p.clone()
+        }
+    }
+    if film.is_empty() && sub.is_empty() { return }
+    if film.is_empty() && s.stage==0 { s.source=move sub; return }
+    s.notice="جارٍ تجهيز المعاينة…"
+    paint(s)
+    if !film.is_empty() {
+        if sub.is_empty() && s.stage==0 && !s.source.is_empty() { sub=s.source.clone() }
+        if load_movie(mut s,film,sub) { redraw(mut s) }
+    } else {
+        if read_sub(mut s,sub,name_of(sub),false) {
+            s.stage=1
+            redraw(mut s)
+        }
+    }
+}
+priv fn choose_sub(mut s:Film) needs { Desk,std.sys.Fs,std.sys.Process } {
+    if !s.movie.tracks.is_empty() {
+        let menu="اختيار ملف ترجمة خارجي…"
+        for t in s.movie.tracks { menu.push("\nمن الفيلم   ·   ${t.title}") }
+        let n=Desk.menu(678,507,menu)
+        if n==0 {return}
+        if n>=2 {
+            s.notice="جارٍ قراءة الترجمة…   Esc للإلغاء"
+            paint(s)
+            if internal_sub(mut s,(n-2).to_u64()) { redraw(mut s) }
+            return
+        }
+    }
+    let p=chosen(1)
+    if !p.is_empty() { open_pair(mut s,p,"") }
+}
+
+priv fn step(mut s:Film,dir:i32) needs { Desk,std.sys.Fs,std.sys.Process } {
+    if s.stage!=1 { return }
+    let next=s.at
+    if s.times.is_empty() { next=std.num.clamp(s.at+dir.to_i64()*5000,0,std.num.max(0,s.movie.duration-150)) }
+    else {
+        for t in s.times {
+            if dir>0 && t>s.at+2 { next=t;break }
+            if dir<0 && t<s.at-2 { next=t }
+        }
+    }
+    if next!=s.at { s.at=next;redraw(mut s) }
+}
+
+priv fn choose_option(mut s:Film,id:i32) needs { Desk,std.sys.Fs,std.sys.Process } {
+    if id==10 { s.style.original=!s.style.original }
+    if id==11 {
+        let names=["Tahoma","Arial","Segoe UI","Noto Sans Arabic","Noto Kufi Arabic","Noto Naskh Arabic","Traditional Arabic","Times New Roman"]
+        let n=Desk.menu(556,178,"Tahoma\nArial\nSegoe UI\nNoto Sans Arabic\nNoto Kufi Arabic\nNoto Naskh Arabic\nTraditional Arabic\nTimes New Roman")
+        if n<1 || n>8 { return }
+        s.style.font=names[(n-1).to_u64()].clone()
+    }
+    if id==12 { s.style.size=Desk.edit(s.style.size.to_i32(),16,120,0,"حجم الخط").to_i64() }
+    if id==13 {
+        let n=Desk.menu(552,288,"أبيض\nأصفر\nنعناعي\nسماوي\nلون آخر…")
+        if n<=0 { return }
+        if n==1 { s.style.color="FFFFFF";s.style.color_name="أبيض" }
+        if n==2 { s.style.color="73E0FF";s.style.color_name="أصفر" }
+        if n==3 { s.style.color="C0E980";s.style.color_name="نعناعي" }
+        if n==4 { s.style.color="FFD887";s.style.color_name="سماوي" }
+        if n==5 {
+            let c=Desk.color(rgb(s.style.color))
+            let value=""
+            std.text.push_hex_u64_upper(mut value,c.to_u64(),6)
+            s.style.color=reverse_color(value)
+            s.style.color_name="مخصّص"
+        }
+    }
+    if id==14 { s.style.margin=Desk.edit(s.style.margin.to_i32(),1,40,0,"المسافة من أسفل الصورة (%)").to_i64() }
+    if id==15 {
+        let old=s.style.delay
+        let updated=Desk.edit((old/100).to_i32(),-864000,864000,1,"التوقيت بالثواني   ·   السالب للتقديم").to_i64()*100
+        if updated==old { return }
+        s.style.delay=updated
+        let first=s.times.is_empty()
+        timeline(mut s,first)
+        if !first { s.at=std.num.clamp(s.at+updated-old,0,std.num.max(0,s.movie.duration-120)) }
+    }
+    if id==16 {
+        let n=Desk.menu(552,447,"اكتشاف تلقائي\nUTF-8\nعربي    Windows-1256\nلاتيني    Windows-1252")
+        if n<=0 {return}
+        let last=s.style.page
+        s.style.page=if n==2 {65001} else if n==3 {1256} else if n==4 {1252} else {0}
+        if s.source.is_empty() { return }
+        let path=s.source.clone()
+        let title=s.label.clone()
+        let previous=s.style.delay
+        let mode=s.style.original
+        if !read_sub(mut s,path,title,false) { s.style.page=last;return }
+        s.style.delay=previous
+        s.style.original=mode
+        timeline(mut s,true)
+    }
+    if id==17 {
+        let n=Desk.menu(552,494,"متوازنة\nعالية الجودة\nحجم أصغر")
+        if n>0 {s.style.quality=n-1}
+        return
+    }
+    if id==19 {
+        let path=chosen(2)
+        if !path.is_empty() { s.output=available(if ext(path)=="mp4" {path.clone()} else {"$path.mp4"}) }
+        return
+    }
+    if !s.text.is_empty() {redraw(mut s)}
+}
+pub fn reverse_color(c:str)->str { "${c[4..6]}${c[2..4]}${c[0..2]}" }
+pub fn rgb(bgr:str)->i32 { (std.num.parse_i64_radix(reverse_color(bgr),16) ?? 0).to_i32() }
+
+pub fn action(mut s:Film,id:i32) needs { Desk,std.sys.Fs,std.sys.Process } {
+    if id==1 {open_pair(mut s,chosen(0),"")}
+    if id==2 {s.stage=if s.stage==2 {1} else {2}}
+    if id==3 {choose_sub(mut s)}
+    if id==4 {
+        if s.times.is_empty() { s.stage=2 }
+        else { let _=burn(mut s,true) }
+    }
+    if id==5 {step(mut s,-1)}
+    if id==6 {step(mut s,1)}
+    if id==7 {
+        s.at=(s.movie.duration-1)*std.num.clamp(Desk.x()-106,0,415).to_i64()/415
+        redraw(mut s)
+    }
+    if id>=10 && id<=19 {choose_option(mut s,id)}
+    if id==21 {Desk.reveal(s.output,1)}
+    if id==22 {Desk.reveal(s.output,0)}
+    if id==23 {
+        let dir=s.temp.clone()
+        s=Film {movie:Movie {},style:Style {},temp:move dir}
+    }
+    if id==24 && !s.frame.is_empty() { Desk.zoom(s.frame) }
+}
+
+pub fn events(mut s:Film) needs { Desk,std.sys.Fs,std.sys.Process } {
+    while s.running {
+        let e=Desk.poll(400)
+        if e==0 || e==10 {continue}
+        if e==3 {break}
+        if e==2 {
+            let h=hit(s,Desk.x(),Desk.y())
+            if h!=s.hot {
+                s.hot=h
+                let _=Desk.cursor(if h!=0 {1} else {0})
+                paint(s)
+            }
+            continue
+        }
+        if e==9 {s.focus=next_focus(s);s.hot=0;paint(s);continue}
+        if e==1 {
+            let id=hit(s,Desk.x(),Desk.y())
+            if id>0 {action(mut s,id)}
+        }
+        if e==4 {
+            if chosen(12).is_empty() {open_pair(mut s,chosen(10),chosen(11))}
+            else {s.error="اسحب فيلمًا واحدًا وملف ترجمة واحدًا."}
+        }
+        if e==5 && s.stage==2 { s.stage=1 }
+        if e==6 {
+            let id=if s.focus>0 {s.focus} else if s.stage==0 {1} else if s.stage==2 {2} else if s.stage==4 {21} else if s.text.is_empty() {3} else {4}
+            action(mut s,id)
+        }
+        if e==7 {step(mut s,-1)}
+        if e==8 {step(mut s,1)}
+        notify(mut s)
+    }
+}

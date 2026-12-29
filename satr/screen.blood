@@ -1,0 +1,193 @@
+namespace satr
+
+// All positions are logical units. The Win32 adapter scales the canvas to the display.
+priv const PAPER:i32=0x14171B
+priv const FG:i32=0xF4F7F8
+priv const LIGHT:i32=0xA8B4BF
+priv const MINT:i32=0x70E5BA
+priv const PANEL:i32=0x22282E
+priv const EDGE:i32=0x363E46
+priv const INK:i32=0x0E332A
+
+priv fn label(x:i32,y:i32,w:i32,h:i32,px:i32,b:i32,c:i32,align:i32,t:str) needs { Desk } {
+    Desk.text(x,y,w,h,px,b,c,align,t)
+}
+priv fn active(s:Film,id:i32)->bool { s.hot==id || s.focus==id }
+priv fn button(s:Film,id:i32,x:i32,y:i32,w:i32,h:i32,title:str,primary:bool) needs { Desk } {
+    let over=active(s,id)
+    let fill=if primary { if over { 0x93F1CD } else { MINT } } else if over { 0x303A40 } else { PANEL }
+    let edge=if s.focus==id { FG } else if primary { -1 } else { EDGE }
+    Desk.box_at(x,y,w,h,11,fill,edge)
+    label(x+4,y-1,w-8,h,if primary { 18 } else { 16 },700,if primary { INK } else { FG },1,title)
+}
+priv fn arrow(x:i32,y:i32,right:bool,c:i32) needs { Desk } {
+    let dx=if right { -6 } else { 6 }
+    Desk.line(x+dx,y-6,x,y,2,c)
+    Desk.line(x,y,x+dx,y+6,2,c)
+}
+priv fn sliders(x:i32,y:i32,c:i32) needs { Desk } {
+    Desk.line(x,y,x+17,y,2,c)
+    Desk.line(x,y+11,x+17,y+11,2,c)
+    Desk.box_at(x+1,y-3,7,7,3,c,-1)
+    Desk.box_at(x+10,y+8,7,7,3,c,-1)
+}
+priv fn brand() needs { Desk } {
+    Desk.icon(656,15,40)
+    label(546,8,100,46,26,700,FG,2,"سَطْر")
+}
+priv fn frame(s:Film,x:i32,y:i32,w:i32,h:i32) needs { Desk } {
+    Desk.box_at(x,y,w,h,14,0x090B0D,-1)
+    if !s.frame.is_empty() { Desk.image(x,y,w,h,14,s.frame) }
+    else { label(x+10,y,w-20,h,16,400,LIGHT,1,"المعاينة غير متاحة") }
+}
+
+priv fn home(s:Film) needs { Desk } {
+    brand()
+    label(281,15,293,38,15,500,LIGHT,2,"حرق الترجمة على الأفلام")
+    Desk.image(24,68,672,378,15,"")
+    label(26,375,672,56,26,700,0x080A0B,1,"هنا تبدأ الحكاية.")
+    label(24,373,672,56,26,700,FG,1,"هنا تبدأ الحكاية.")
+    button(s,1,230,475,260,52,"اختر الفيلم",true)
+    let info=if s.source.is_empty() { "أو اسحب الفيلم وملف الترجمة معًا إلى هنا" } else { "تم اختيار الترجمة  ·  ${name_of(s.source)}" }
+    label(24,535,672,41,16,400,LIGHT,1,info)
+}
+
+priv fn top(s:Film) needs { Desk } {
+    if s.stage==2 {
+        label(418,8,276,51,21,700,FG,2,"إعدادات الترجمة والحفظ")
+        button(s,2,118,15,92,38,"تم",true)
+        return
+    }
+    if s.stage==3 || s.stage==4 { brand();return }
+    Desk.icon(660,17,36)
+    if active(s,1) { Desk.box_at(348,11,303,46,8,PANEL,-1) }
+    label(356,9,262,29,16,600,FG,3,name_of(s.movie.path))
+    label(356,36,262,21,13,400,LIGHT,3,"${s.movie.width} × ${s.movie.height}    ·    ${clock(s.movie.duration)}")
+    Desk.line(631,30,636,35,2,LIGHT)
+    Desk.line(636,35,641,30,2,LIGHT)
+    let tone=if active(s,2) { MINT } else { LIGHT }
+    if active(s,2) { Desk.box_at(114,13,124,42,10,PANEL,-1) }
+    sliders(202,28,tone)
+    label(119,12,74,42,16,600,tone,2,"الإعدادات")
+}
+priv fn timeline_bar(s:Film) needs { Desk } {
+    let y:i32=473
+    let where_at=std.num.clamp((s.at*415/std.num.max(1,s.movie.duration)).to_i32(),0,415)
+    label(25,451,79,42,14,500,LIGHT,0,clock(s.at))
+    Desk.box_at(106,y-2,415,4,2,EDGE,-1)
+    if where_at>0 { Desk.box_at(106,y-2,where_at,4,2,MINT,-1) }
+    Desk.box_at(100+where_at,y-6,12,12,6,MINT,-1)
+    label(534,451,76,42,14,500,LIGHT,0,clock(s.movie.duration))
+    if s.times.len()>1 {
+        if active(s,5) { Desk.box_at(618,454,36,36,9,PANEL,-1) }
+        if active(s,6) { Desk.box_at(660,454,36,36,9,PANEL,-1) }
+        arrow(633,y,false,if active(s,5) { MINT } else { FG })
+        arrow(681,y,true,if active(s,6) { MINT } else { FG })
+    }
+}
+priv fn editor(s:Film) needs { Desk } {
+    frame(s,24,68,672,378)
+    if active(s,24) {
+        Desk.box_at(36,80,32,32,8,PAPER,-1)
+        Desk.line(45,94,45,89,2,FG)
+        Desk.line(45,89,50,89,2,FG)
+        Desk.line(54,103,59,103,2,FG)
+        Desk.line(59,103,59,98,2,FG)
+    }
+    timeline_bar(s)
+    if s.text.is_empty() {
+        button(s,3,428,515,268,53,"اختر الترجمة",true)
+        let hint=if s.movie.tracks.is_empty() { "اسحب ملف الترجمة إلى النافذة" } else { "يوجد في الفيلم مسار ترجمة يمكنك اختياره" }
+        label(26,513,384,55,16,400,LIGHT,0,hint)
+        return
+    }
+    if active(s,3) { Desk.box_at(248,504,448,76,10,PANEL,-1) }
+    Desk.box_at(642,524,40,29,6,-1,MINT)
+    Desk.line(650,537,658,537,2,MINT)
+    Desk.line(663,537,674,537,2,MINT)
+    Desk.line(650,544,667,544,2,MINT)
+    Desk.line(672,544,675,544,2,MINT)
+    label(266,507,362,34,17,600,FG,3,s.label)
+    let msg=if s.times.is_empty() { "الترجمة خارج مدة الفيلم. عدّل التوقيت." } else if s.embedded { "ترجمة مدمجة  ·  اضغط لتغييرها" } else { "ملف الترجمة  ·  اضغط لتغييره" }
+    label(266,539,362,29,14,400,if s.times.is_empty() {0xFFBD92} else {LIGHT},2,msg)
+    button(s,4,24,509,195,48,if s.times.is_empty() { "ضبط التوقيت" } else { "ابدأ الحرق" },true)
+    let beside=(std.path.parent_in(.Windows,s.output) ?? "")==(std.path.parent_in(.Windows,s.movie.path) ?? "")
+    label(20,561,204,26,13,400,LIGHT,1,if beside { "MP4   ·   بجوار الفيلم الأصلي" } else { "MP4   ·   في المجلد المحدد" })
+}
+priv fn row(s:Film,index:i32,title:str,value:str,enabled:bool) needs { Desk } {
+    let y=79+index*54
+    let hover=active(s,10+index) && enabled
+    if hover { Desk.box_at(389,y,307,49,8,PANEL,-1) }
+    label(556,y,128,48,16,500,if enabled { FG } else { 0x808C93 },2,title)
+    label(415,y,144,48,15,600,if enabled { MINT } else { 0x808C93 },0,value)
+    if enabled { arrow(398,y+24,false,if hover { MINT } else { LIGHT }) }
+    Desk.line(395,y+51,689,y+51,1,0x2B3036)
+}
+priv fn settings(s:Film) needs { Desk } {
+    frame(s,24,85,341,192)
+    label(25,291,339,32,16,600,FG,2,"مكان الحفظ")
+    label(25,327,339,25,14,400,LIGHT,0,std.path.parent_in(.Windows,s.output) ?? "")
+    label(25,351,339,29,15,600,FG,3,name_of(s.output))
+    button(s,19,24,395,341,41,"تغيير مكان الحفظ",false)
+    label(25,458,339,27,14,400,LIGHT,2,"يظل الفيلم الأصلي كما هو.")
+    label(25,486,339,30,14,400,LIGHT,2,if s.movie.hdr { "سيُحوّل الفيديو من HDR إلى SDR." } else { "النسخة الجديدة بصيغة MP4." })
+    let st=s.style
+    let own=st.original
+    row(s,0,"التنسيق",if own { "تنسيق الملف" } else { "مخصّص" },styled(s.kind))
+    row(s,1,"الخط",st.font,!own)
+    row(s,2,"حجم الخط","${st.size}",!own)
+    row(s,3,"لون النص",st.color_name,!own)
+    if !own { Desk.box_at(525,258,15,15,7,rgb(st.color),-1) }
+    row(s,4,"الهامش السفلي","${st.margin}%",!own)
+    let delta=if st.delay<0 { -st.delay } else { st.delay }
+    let prefix=if st.delay<0 { "-" } else if st.delay>0 { "+" } else { "" }
+    row(s,5,"التوقيت بالثواني","$prefix${delta/1000}.${delta/100%10}",true)
+    let pg=if st.page==1256 { "Windows-1256" } else if st.page==1252 { "Windows-1252" } else if st.page==65001 { "UTF-8" } else { "تلقائي" }
+    row(s,6,"ترميز الترجمة",pg,!s.embedded)
+    row(s,7,"جودة الفيديو",if st.quality==1 { "عالية" } else if st.quality==2 { "حجم أصغر" } else { "متوازنة" },true)
+    label(390,526,300,42,14,400,LIGHT,2,"أدخل قيمة سالبة لتقديم الترجمة.")
+}
+priv fn window_controls(s:Film) needs { Desk } {
+    let left_end=if s.stage==1 {238} else if s.stage==2 {214} else {0}
+    Desk.header(left_end,if s.stage==1 {348} else {720})
+    if s.hot==30 { Desk.box_at(16,15,38,38,10,0xC33B4B,-1) }
+    if s.hot==31 { Desk.box_at(58,15,38,38,10,0x303940,-1) }
+    let stroke=if s.hot==30 {0xFFFFFF} else {0xCFD5DB}
+    Desk.line(30,29,40,39,2,stroke)
+    Desk.line(30,39,40,29,2,stroke)
+    Desk.line(71,34,83,34,2,if s.hot==31 {0xFFFFFF} else {0xCFD5DB})
+    if left_end>0 {Desk.line(105,22,105,46,1,EDGE)}
+}
+pub fn paint(s:Film) needs { Desk } {
+    Desk.begin(PAPER)
+    window_controls(s)
+    if s.stage==0 { home(s) }
+    else {
+        top(s)
+        if s.stage==1 { editor(s) }
+        if s.stage==2 { settings(s) }
+        if s.stage==3 {
+            frame(s,24,68,672,378)
+            label(25,457,148,48,19,700,MINT,0,"${s.progress}%")
+            label(270,457,425,48,18,600,FG,2,"جارٍ حرق الترجمة")
+            Desk.box_at(24,509,672,6,3,EDGE,-1)
+            if s.progress>0 { Desk.box_at(24,509,672*s.progress/100,6,3,MINT,-1) }
+            button(s,8,24,534,119,44,"إلغاء",false)
+            label(159,531,536,45,14,400,LIGHT,3,name_of(s.output))
+        }
+        if s.stage==4 {
+            frame(s,24,68,672,378)
+            label(342,470,352,39,21,700,MINT,2,"تم حرق الترجمة")
+            label(342,515,352,33,16,500,FG,3,name_of(s.output))
+            button(s,21,24,480,161,48,"شغّل الفيلم",true)
+            button(s,22,195,480,126,48,"فتح المجلد",false)
+            label(24,539,161,40,16,600,if active(s,23) { MINT } else { LIGHT },1,"فيلم جديد")
+        }
+    }
+    if !s.notice.is_empty() {
+        Desk.box_at(180,258,360,63,12,PANEL,EDGE)
+        label(187,258,346,61,17,600,FG,1,s.notice)
+    }
+    Desk.end()
+}
+

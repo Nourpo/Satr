@@ -1,0 +1,151 @@
+namespace satr
+
+pub struct Track { index:i64, title:str, ext:str }
+pub struct Movie {
+    path:str=""
+    duration:i64=0
+    width:i64=0
+    height:i64=0
+    video:i64=0
+    hdr:bool=false
+    audio:Vec<str>=[]
+    tracks:Vec<Track>=[]
+}
+pub struct Style {
+    font:str="Tahoma"
+    size:i64=48
+    color:str="FFFFFF"
+    color_name:str="أبيض"
+    margin:i64=5
+    delay:i64=0
+    original:bool=false
+    quality:i32=0
+    page:i32=0
+}
+pub struct Film {
+    movie:Movie
+    style:Style
+    temp:str
+    source:str=""
+    text:str=""
+    kind:str=""
+    label:str=""
+    embedded:bool=false
+    times:Vec<i64>=[]
+    frame:str=""
+    serial:i64=0
+    at:i64=0
+    output:str=""
+    error:str=""
+    progress:i32=0
+    stage:i32=0
+    focus:i32=0
+    hot:i32=0
+    notice:str=""
+    running:bool=true
+}
+
+pub fn ext(file:str)->str {
+    std.text.ascii_lower_str(std.path.extension_in(.Windows,file) ?? "").replace(".","")
+}
+pub fn subfile(file:str)->bool {
+    let e=ext(file)
+    e=="ass" || e=="ssa" || e=="vtt" || e=="srt"
+}
+pub fn styled(kind:str)->bool { kind=="ass" || kind=="ssa" }
+pub fn name_of(p:str)->str { std.path.file_name_in(.Windows,p) ?? p.clone() }
+pub fn bare(p:str)->str {
+    let suffix=ext(p)
+    if suffix.is_empty() { return p.clone() }
+    p[0..p.len()-suffix.len()-1].clone()
+}
+pub fn number(s:str)->i64 { std.num.parse_i64(s.trim()) ?? 0 }
+pub fn pad(n:i64)->str { if n<10 { "0$n" } else { "$n" } }
+pub fn clock(ms:i64)->str {
+    let sec=std.num.max(0,ms/1000)
+    "${pad(sec/3600)}:${pad(sec/60%60)}:${pad(sec%60)}"
+}
+pub fn seconds(ms:i64)->str {
+    let d=ms%1000
+    "${ms/1000}.${d/100}${d/10%10}${d%10}"
+}
+pub fn tag(line:str,key:str)->str {
+    let prefix="$key="
+    for item in line.split("|") {
+        if item.starts_with(prefix) { return item[prefix.len()..item.len()].clone() }
+    }
+    ""
+}
+pub fn metadata(file:str,data:str)->Movie {
+    let m=Movie {path:file.clone()}
+    let a:i64=0
+    for line in data.lines() {
+        if line.starts_with("format|") {
+            let d=std.num.parse_f64(tag(line,"duration")) ?? 0.0
+            if d>0.0 && d<3600000.0 { m.duration=(d*1000.0).to_i64() }
+        }
+        if !line.starts_with("stream|") { continue }
+        let kind=tag(line,"codec_type")
+        let codec=tag(line,"codec_name")
+        let ix=number(tag(line,"index"))
+        if kind=="video" && m.width==0 && tag(line,"disposition:attached_pic")!="1" {
+            m.video=ix
+            m.width=number(tag(line,"width"))
+            m.height=number(tag(line,"height"))
+            let sar=tag(line,"sample_aspect_ratio").split(":")
+            if sar.len()==2 && number(sar[0])>0 && number(sar[1])>0 {
+                m.width=m.width*number(sar[0])/number(sar[1])
+            }
+            if number(tag(line,"rotation"))%180!=0 {
+                let w=m.width
+                m.width=m.height
+                m.height=w
+            }
+            let transfer=tag(line,"color_transfer")
+            m.hdr=transfer=="smpte2084" || transfer=="arib-std-b67"
+        }
+        if kind=="audio" {
+            m.audio.push("-c:a:$a")
+            if codec=="aac" { m.audio.push("copy") } else {
+                m.audio.push("aac")
+                m.audio.push("-b:a:$a")
+                m.audio.push(if number(tag(line,"channels"))>2 { "384k" } else { "192k" })
+            }
+            a+=1
+        }
+        if kind=="subtitle" && (styled(codec) || codec=="subrip" || codec=="mov_text" || codec=="webvtt" || codec=="text") {
+            let lang=tag(line,"tag:language")
+            let label=if lang=="ara" || lang=="ar" { "العربية" } else if lang=="eng" || lang=="en" { "الإنجليزية" } else if lang=="" || lang=="und" { "ترجمة" } else { lang.clone() }
+            let suffix=if styled(codec) { "ass" } else { "srt" }
+            let title="$label   ·   $codec   (${m.tracks.len()+1})"
+            m.tracks.push(Track { index:ix,title:move title,ext:move suffix })
+        }
+    }
+    m
+}
+pub fn available(path:str)->str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(path) ?? true) { return path.clone() }
+    let stem=bare(path)
+    for i in 2..1000u64 {
+        let p="$stem ($i).mp4"
+        if !(std.sys.Fs.exists(p) ?? true) { return p }
+    }
+    ""
+}
+pub fn probe(path:str)->Movie needs { std.sys.Process } {
+    let c=std.sys.command("ffprobe.exe")
+    for option in ["-v","error","-protocol_whitelist","file,pipe","-show_entries","stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,channels,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=language:format=duration","-of","compact=p=1:nk=0","-i"] {
+        std.sys.arg(mut c,option)
+    }
+    std.sys.arg(mut c,path)
+    let out=std.sys.Process.run(c) ?? return Movie {}
+    metadata(path,out.stdout)
+}
+
+test "movie clock and filenames" {
+    assert clock(3661999)=="01:01:01"
+    assert seconds(1500)=="1.500"
+    assert bare("D:\\Movies\\مرحبا 2.mkv")=="D:\\Movies\\مرحبا 2"
+    assert subfile("a.SRT")
+}
+

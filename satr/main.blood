@@ -1,0 +1,21 @@
+namespace satr
+
+// The command line accepts a movie and optional subtitle file in either order.
+pub fn main() {
+    provide { std.sys.Host, Desk } {
+        let dir=chosen(-2)
+        if dir.is_empty() { Desk.msg("تعذر إنشاء مجلد مؤقت. تأكد من مساحة القرص."); return }
+        let s=Film {movie:Movie {},style:Style {},temp:dir.clone()}
+        let args=std.os.args()
+        if Desk.open(720,600,"سطر   •   Satr")!=0 {
+            paint(s)
+            if args.len()>0 {
+                open_pair(mut s,args[0],if args.len()>1 {args[1].clone()} else {""})
+                notify(mut s)
+            }
+            events(mut s)
+            Desk.close()
+        }
+        std.sys.Fs.remove_tree(dir) ?? ()
+    }
+}

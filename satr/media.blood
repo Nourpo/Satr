@@ -1,0 +1,244 @@
+namespace satr
+
+pub fn run_tool(dir:str,args:[str])->bool needs { std.sys.Process } {
+    let c=std.sys.command("ffmpeg.exe")
+    std.sys.in_dir(mut c,dir)
+    for opt in ["-v","error","-nostdin","-y","-protocol_whitelist","file,pipe"] { std.sys.arg(mut c,opt) }
+    for item in args { std.sys.arg(mut c,item) }
+    let o=std.sys.Process.run_status(c) ?? return false
+    o.status==std.sys.Exit.Code { code:0 }
+}
+
+pub fn timeline(mut s:Film, first:bool) {
+    let t=cue_times(s.text,styled(s.kind),s.style.delay,s.movie.duration)
+    if first && !t.is_empty() { s.at=t[0] }
+    s.times=move t
+}
+
+pub fn read_sub(mut s:Film,path:str,title:str,embedded:bool)->bool needs { Desk,std.sys.Fs } {
+    let local=std.path.join_in(.Windows,s.temp,"unicode.txt")
+    let page=if embedded { 65001 } else { s.style.page }
+    let got=Desk.decode(path,page,local)
+    if got==0 { s.error="تعذرت قراءة الترجمة. راجع ترميز الملف وحجمه." ; return false }
+    let content=std.sys.Fs.read_text(local) ?? ""
+    let kind=ext(path)
+    let times=cue_times(content,styled(kind),0,s.movie.duration)
+    if times.is_empty() && cue_times(content,styled(kind),0,359999000).is_empty() {
+        s.error="الملف لا يحتوي على توقيت صالح. اختر ترجمة أخرى."
+        return false
+    }
+    s.kind=move kind
+    s.text=move content
+    s.source=path.clone()
+    s.label=title.clone()
+    s.embedded=embedded
+    s.style.original=styled(s.kind)
+    s.style.delay=0
+    s.times=move times
+    if !s.times.is_empty() { s.at=s.times[0] }
+    s.error=""
+    true
+}
+
+pub fn internal_sub(mut s:Film,index:u64)->bool needs { Desk,std.sys.Fs,std.sys.Process } {
+    if index>=s.movie.tracks.len() { return false }
+    let track=s.movie.tracks[index].clone()
+    let path=std.path.join_in(.Windows,s.temp,"track-${track.index}.${track.ext}")
+    let options=["-i",s.movie.path.clone(),"-map","0:${track.index}","-an","-vn","-dn","-c:s",track.ext.clone(),path.clone()]
+    let cmd=std.sys.command("ffmpeg.exe")
+    std.sys.in_dir(mut cmd,s.temp)
+    for x in ["-v","error","-nostdin","-y","-protocol_whitelist","file,pipe"] {std.sys.arg(mut cmd,x)}
+    for x in options {std.sys.arg(mut cmd,x)}
+    let opts=std.sys.SpawnOptions.piped()
+    opts.stdin=.Null
+    opts.stdout=.Null
+    opts.stderr=.Null
+    let job=std.sys.spawn_io(cmd,opts) ?? { s.error="تعذر تشغيل FFmpeg."; return false }
+    while true {
+        let result=job.wait_within(50000000) ?? .Some(.Unknown)
+        if result.is_some() { break }
+        let event=Desk.poll(1)
+        if event==3 || event==5 {
+            std.sys.IoChild.abort(move job)
+            if event==3 { s.running=false }
+            return false
+        }
+    }
+    let status=std.sys.IoChild.close_exit(move job) ?? .Unknown
+    if status!=(std.sys.Exit.Code {code:0}) { s.error="تعذرت قراءة المسار. جرّب ملف ترجمة خارجي."; return false }
+    read_sub(mut s,path,track.title,true)
+}
+
+pub fn load_movie(mut s:Film,file:str,sub:str)->bool needs { Desk,std.sys.Fs,std.sys.Process } {
+    let m=probe(file)
+    if m.width<=0 || m.height<=0 || m.duration<=0 {
+        s.error="تعذرت قراءة الفيلم. تأكد من سلامته ومن توفر FFprobe."
+        return false
+    }
+    s.movie=move m
+    s.frame=""
+    s.stage=1
+    s.text=""
+    s.kind=""
+    s.label=""
+    s.source=""
+    s.embedded=false
+    s.times=[]
+    s.style.delay=0
+    s.style.page=0
+    s.style.original=false
+    s.at=std.num.min(3000,s.movie.duration/6)
+    s.output=available("${bare(file)} - مترجم.mp4")
+    s.error=""
+    s.notice=""
+    if !sub.is_empty() {
+        let _=read_sub(mut s,sub,name_of(sub),false)
+    } else {
+        for suffix in [".ar.srt",".ara.srt",".srt",".ass",".ssa",".vtt"] {
+            let candidate="${bare(file)}$suffix"
+            if std.sys.Fs.exists(candidate) ?? false {
+                if read_sub(mut s,candidate,name_of(candidate),false) { break }
+            }
+        }
+    }
+    true
+}
+
+priv fn filter(s:Film)->str {
+    let f=""
+    if s.movie.hdr {
+        f.push("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,")
+    }
+    f.push("pad=ceil(iw/2)*2:ceil(ih/2)*2")
+    if s.text.is_empty() || s.times.is_empty() { return f }
+    if styled(s.kind) && s.style.original {
+        f.push(",ass=filename=lines.${s.kind}:shaping=complex")
+    } else {
+        let c=s.style.color
+        let bgr="${c[4..6]}${c[2..4]}${c[0..2]}"
+        let size=(s.style.size*4+2)/10
+        let margin=(s.style.margin*288+50)/100
+        let font=s.style.font
+        let kind=if styled(s.kind) { "srt" } else { s.kind.clone() }
+        f.push(",subtitles=filename=lines.$kind:force_style='FontName=$font,FontSize=$size,Bold=-1,PrimaryColour=&H00$bgr,OutlineColour=&H00000000,Outline=1.25,Shadow=0.45,MarginV=$margin,Alignment=2,Encoding=-1'")
+    }
+    f
+}
+
+priv fn prepare(s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
+    if s.text.is_empty() || s.times.is_empty() { return true }
+    let shifted=cue_shift(s.text,styled(s.kind),s.style.delay)
+    let file="lines.${s.kind}"
+    std.sys.write_text(std.path.join_in(.Windows,s.temp,file),shifted) ?? return false
+    if styled(s.kind) && !s.style.original {
+        return run_tool(s.temp,["-i",file,"-map","0:s:0","-c:s","srt","lines.srt"])
+    }
+    true
+}
+
+pub fn preview(mut s:Film)->bool needs { std.sys.Fs,std.sys.Process } {
+    if s.movie.path.is_empty() { return false }
+    if !prepare(s) { s.error="تعذر تجهيز الترجمة للمعاينة."; return false }
+    let pos=seconds(std.num.max(0,std.num.min(s.at,s.movie.duration-100)))
+    let vf="settb=AVTB,setpts=PTS+$pos/TB,${filter(s)},setpts=PTS-STARTPTS,scale=w='min(1520,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw*sar):ih,setsar=1"
+    s.serial+=1
+    let img=std.path.join_in(.Windows,s.temp,"still-${s.serial}.jpg")
+    let ok=run_tool(s.temp,["-ss",pos,"-i",s.movie.path.clone(),"-map","0:${s.movie.video}","-an","-sn","-dn","-frames:v","1","-vf",vf,"-q:v","2","-update","1",img.clone()])
+    if !s.frame.is_empty() { std.sys.Fs.remove(s.frame) ?? () }
+    s.frame=""
+    if ok && (std.sys.Fs.exists(img) ?? false) {
+        s.frame=move img
+        return true
+    }
+    s.error="تعذرت معاينة اللقطة. جرّب وقتًا آخر أو تأكد من توفر FFmpeg."
+    false
+}
+
+priv fn encoder(s:Film,tmp:str)->std.sys.Command {
+    let c=std.sys.command("ffmpeg.exe")
+    std.sys.in_dir(mut c,s.temp)
+    for opt in ["-nostdin","-hide_banner","-nostats","-v","error","-n","-progress","progress.txt","-protocol_whitelist","file,pipe","-i",s.movie.path.clone(),"-map","0:${s.movie.video}","-map","0:a?","-sn","-dn","-vf",filter(s),"-c:v","libx264","-preset"] {
+        std.sys.arg(mut c,opt)
+    }
+    let q=s.style.quality
+    std.sys.arg(mut c,if q==1 { "medium" } else if q==2 { "veryfast" } else { "fast" })
+    std.sys.arg(mut c,"-crf")
+    std.sys.arg(mut c,if q==1 { "18" } else if q==2 { "26" } else { "21" })
+    for a in s.movie.audio { std.sys.arg(mut c,a) }
+    for arg in ["-pix_fmt","yuv420p","-movflags","+faststart","-f","mp4",tmp.clone()] { std.sys.arg(mut c,arg) }
+    c
+}
+
+priv fn encode_loop(mut s:Film,temp:str,interactive:bool)->i32 needs { Desk,std.sys.Fs,std.sys.Process } {
+    let options=std.sys.SpawnOptions.piped()
+    options.stdin=.Null
+    options.stdout=.Null
+    options.stderr=.File {path:std.path.join_in(.Windows,s.temp,"ffmpeg.log")}
+    let child=std.sys.spawn_io(encoder(s,temp),options) ?? return 0
+    let log=std.path.join_in(.Windows,s.temp,"progress.txt")
+    let next:i64=0
+    while true {
+        let result=child.wait_within(60000000) ?? .Some(.Unknown)
+        if result.is_some() {
+            let status=std.sys.IoChild.close_exit(move child) ?? .Unknown
+            if status==(std.sys.Exit.Code {code:0}) { return 1 }
+            return 0
+        }
+        if interactive {
+            let ev=Desk.poll(1)
+            if ev==3 || ev==5 || (ev==1 && Desk.x()>=24 && Desk.x()<144 && Desk.y()>514 && Desk.y()<590) {
+                if Desk.ask("إلغاء الحرق وحذف النسخة غير المكتملة؟")!=0 {
+                    std.sys.IoChild.abort(move child)
+                    if ev==3 { s.running=false }
+                    return -1
+                }
+            }
+            if Desk.ticks()>next {
+                next=Desk.ticks()+350
+                let data=std.sys.Fs.read_text(log) ?? ""
+                for line in data.lines() {
+                    if line.starts_with("out_time_us=") {
+                        let ms=number(line[12..line.len()])/1000
+                        s.progress=std.num.clamp(ms*100/s.movie.duration,0,99).to_i32()
+                    }
+                }
+                paint(s)
+            }
+        }
+    }
+    std.sys.IoChild.abort(move child)
+    0
+}
+
+pub fn burn(mut s:Film,interactive:bool)->bool needs { Desk,std.sys.Fs,std.sys.Process } {
+    if s.times.is_empty() { s.error="لا توجد ترجمة داخل مدة الفيلم. راجع التوقيت.";return false }
+    if s.output.is_empty() || !prepare(s) { s.error="راجع مجلد الحفظ وملف الترجمة.";return false }
+    let parent=std.path.parent_in(.Windows,s.output) ?? ""
+    if parent.is_empty() { s.error="اختر مجلدًا لحفظ الفيلم."; return false }
+    let tmp=std.path.join_in(.Windows,parent,".satr-${std.os.current_pid()}-${Desk.ticks()}.mp4")
+    if std.sys.Fs.exists(tmp) ?? true { s.error="تعذر تجهيز مجلد الحفظ."; return false }
+    s.progress=0
+    s.stage=3
+    s.error=""
+    if interactive { paint(s) }
+    let result=encode_loop(mut s,tmp,interactive)
+    s.stage=1
+    if result==1 {
+        let check=probe(tmp)
+        let target=available(s.output)
+        if check.duration>0 && check.duration+std.num.max(1500,s.movie.duration/100)>=s.movie.duration && !target.is_empty() {
+            if Desk.commit(tmp,target)==1 {
+                s.output=move target
+                s.stage=4
+                return true
+            }
+        }
+    }
+    std.sys.Fs.remove(tmp) ?? ()
+    if result==0 || result==1 { s.error="لم يكتمل الحرق. تأكد من مساحة القرص أو غيّر مجلد الحفظ." }
+    false
+}
+
+
+
+

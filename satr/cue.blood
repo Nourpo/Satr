@@ -1,0 +1,245 @@
+namespace satr
+
+// Both preview and export use the same millisecond clock. ASS event fields are
+// rounded to centiseconds only when the output script is serialized.
+priv struct CueSheet {
+    times: Vec<i64>
+    script: str
+    emit: bool
+    offset: i64
+    duration: i64
+}
+
+priv fn cue_digit(ch: u32) -> i64 {
+    if ch >= 48 && ch <= 57 { return (ch - 48).to_i64() }
+    if ch >= 1632 && ch <= 1641 { return (ch - 1632).to_i64() }
+    if ch >= 1776 && ch <= 1785 { return (ch - 1776).to_i64() }
+    -1
+}
+
+priv fn cue_number(part: str, places: u64) -> i64 {
+    let n: i64 = 0
+    let count: u64 = 0
+    for ch in part.chars() {
+        // Bidi marks are common around timestamps saved by RTL editors.
+        if ch == 8206 || ch == 8207 || ch == 65279 { continue }
+        let digit = cue_digit(ch)
+        if digit < 0 || count >= places { return -1 }
+        n = n * 10 + digit
+        count += 1
+    }
+    if count == 0 { -1 } else { n }
+}
+
+priv fn cue_stamp(raw: str) -> i64 {
+    let parts = raw.trim().replace(",", ".").split(".")
+    if parts.len() == 0 || parts.len() > 2 { return -1 }
+    let fields = parts[0].split(":")
+    let n = fields.len()
+    if n < 2 || n > 3 { return -1 }
+    let hr: i64 = if n == 3 { cue_number(fields[0], 4) } else { 0 }
+    let min = cue_number(fields[n - 2], 2)
+    let sec = cue_number(fields[n - 1], 2)
+    if hr < 0 || min < 0 || (n == 3 && min > 59) || sec < 0 || sec > 59 { return -1 }
+    let fraction: i64 = 0
+    if parts.len() == 2 {
+        let scale: i64 = 100
+        let digits: u64 = 0
+        for ch in parts[1].chars() {
+            if ch == 8206 || ch == 8207 { continue }
+            let d = cue_digit(ch)
+            if d < 0 || digits >= 9 { return -1 }
+            fraction += d * scale
+            scale /= 10
+            digits += 1
+        }
+        if digits == 0 { return -1 }
+    }
+    ((hr * 60 + min) * 60 + sec) * 1000 + fraction
+}
+
+priv fn cue_pad(n: i64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+priv fn cue_format(ms: i64, ass: bool, vtt: bool) -> str {
+    let h = ms / 3600000
+    let m = cue_pad(ms / 60000 % 60)
+    let s = cue_pad(ms / 1000 % 60)
+    if ass {
+        let cs = cue_pad(ms / 10 % 100)
+        return "$h:$m:$s.$cs"
+    }
+    let hours = cue_pad(h)
+    let dot = if vtt { "." } else { "," }
+    let frac = ms % 1000
+    let suffix = if frac < 100 { "0${cue_pad(frac)}" } else { "$frac" }
+    "$hours:$m:$s$dot$suffix"
+}
+
+priv fn cue_record(mut sheet: CueSheet, start: i64, stop: i64) -> Option<(i64, i64)> {
+    if start < 0 || stop <= start { return .None }
+    let a = start + sheet.offset
+    let b = stop + sheet.offset
+    if b <= 0 { return .None }
+    if a < 0 { a = 0 }
+    if !sheet.emit {
+        if b > sheet.duration { b = sheet.duration }
+        if b > a { sheet.times.push(a + (b - a) / 2) }
+    }
+    .Some((a, b))
+}
+
+priv fn cue_ass(lines: Vec<str>, mut sheet: CueSheet) {
+    let events = false
+    let a: u64 = 1
+    let b: u64 = 2
+    let body: u64 = 9
+    for raw in lines {
+        let line = raw.trim()
+        if line.starts_with("[") { events = line.eq_ignore_ascii_case("[Events]") }
+        if events && line.contains(":") {
+            let pair = line.splitn(":", 2)
+            if pair.len() == 2 && pair[0].eq_ignore_ascii_case("Format") {
+                let names = pair[1].split(",")
+                a = names.len()
+                b = names.len()
+                body = names.len()
+                for i in 0..names.len() {
+                    let k = names[i].trim()
+                    if k.eq_ignore_ascii_case("Start") { a = i }
+                    if k.eq_ignore_ascii_case("End") { b = i }
+                    if k.eq_ignore_ascii_case("Text") { body = i }
+                }
+            }
+            if pair.len() == 2 && pair[0].eq_ignore_ascii_case("Dialogue") {
+                if a >= body || b >= body { continue }
+                let row = pair[1].trim_start().splitn(",", body + 1)
+                if row.len() <= body || row[body].trim().is_empty() { continue }
+                let .Some(bounds) = cue_record(mut sheet, cue_stamp(row[a]), cue_stamp(row[b])) else { continue }
+                if sheet.emit {
+                    let from_cs = (bounds.0 + 5) / 10
+                    let to_cs = (bounds.1 + 5) / 10
+                    if to_cs <= from_cs { to_cs = from_cs + 1 }
+                    row[a] = cue_format(from_cs * 10, true, false)
+                    row[b] = cue_format(to_cs * 10, true, false)
+                    sheet.script.push("Dialogue: ")
+                    sheet.script.push(std.text.join(row, ","))
+                    sheet.script.push("\n")
+                }
+                continue
+            }
+        }
+        if sheet.emit {
+            sheet.script.push(raw)
+            sheet.script.push("\n")
+        }
+    }
+}
+
+priv fn cue_text(lines: Vec<str>, mut sheet: CueSheet) {
+    let n = lines.len()
+    let vtt = n > 0 && lines[0].trim().starts_with("WEBVTT")
+    let i: u64 = 0
+    let ordinal: u64 = 0
+    while i < n {
+        let header = lines[i].trim()
+        if header.is_empty() { i += 1; continue }
+        if vtt && (i == 0 || header == "STYLE" || header == "REGION" || header == "NOTE" || header.starts_with("NOTE ")) {
+            while i < n && !lines[i].trim().is_empty() {
+                if sheet.emit {
+                    sheet.script.push(lines[i])
+                    sheet.script.push("\n")
+                }
+                i += 1
+            }
+            if sheet.emit { sheet.script.push("\n") }
+            continue
+        }
+        let id = ""
+        if !header.contains("-->") {
+            id = header.clone()
+            i += 1
+            if i >= n || !lines[i].contains("-->") { continue }
+        }
+        let pair = lines[i].splitn("-->", 2)
+        i += 1
+        if pair.len() != 2 { continue }
+        let items = pair[1].split_whitespace()
+        let first = i
+        while i < n && !lines[i].trim().is_empty() && !lines[i].contains("-->") {
+            // Accept SRT files without a blank line before a new cue number.
+            if i > first && i + 1 < n && lines[i + 1].contains("-->") && cue_number(lines[i].trim(), 9) >= 0 { break }
+            i += 1
+        }
+        if first == i || items.len() == 0 { continue }
+        let .Some(bounds) = cue_record(mut sheet, cue_stamp(pair[0]), cue_stamp(items[0])) else { continue }
+        if sheet.emit {
+            ordinal += 1
+            if !vtt { sheet.script.push("$ordinal\n") }
+            else if !id.is_empty() { sheet.script.push("$id\n") }
+            sheet.script.push(cue_format(bounds.0, false, vtt))
+            sheet.script.push(" --> ")
+            sheet.script.push(cue_format(bounds.1, false, vtt))
+            for num in 1..items.len() {
+                sheet.script.push(" ")
+                sheet.script.push(items[num])
+            }
+            sheet.script.push("\n")
+            for j in first..i {
+                sheet.script.push(lines[j])
+                sheet.script.push("\n")
+            }
+            sheet.script.push("\n")
+        }
+    }
+}
+
+priv fn cue_read(text: str, ass: bool, delay: i64, duration: i64, emit: bool) -> CueSheet {
+    let sheet = CueSheet { times: Vec.new(), script: "", emit, offset: delay, duration }
+    if delay < -36000000000 || delay > 36000000000 { return sheet }
+    let clean = text.strip_prefix(std.text.from_scalar(65279)) ?? text.clone()
+    let lines = clean.replace("\r\n", "\n").replace("\r", "\n").lines()
+    if ass { cue_ass(lines, mut sheet) } else { cue_text(lines, mut sheet) }
+    sheet
+}
+
+/// Sorted cue midpoints within the video, in integer milliseconds.
+pub fn cue_times(text: str, is_ass: bool, delay_ms: i64, duration_ms: i64) -> Vec<i64> {
+    let sheet = cue_read(text, is_ass, delay_ms, duration_ms, false)
+    sheet.times.sort()
+    sheet.times
+}
+
+/// Adjust start and end times without modifying styles, overrides, or multiline content.
+pub fn cue_shift(text: str, is_ass: bool, delay_ms: i64) -> str {
+    let sheet = cue_read(text, is_ass, delay_ms, 0, true)
+    sheet.script
+}
+
+test "Arabic timecodes, overlaps and clipping" {
+    let input = "1\r\n00:00:03,000 --> 00:00:04,000\r\nمرحبا\r\n\r\n2\r\n٠٠:٠٠:٠٠,٥٠٠ --> ٠٠:٠٠:٠٢,٠٠٠\r\nسطر\r\nثان\r\n"
+    let times = cue_times(input, false, -1000, 2500)
+    assert times.len() == 2
+    assert times[0] == 500
+    assert times[1] == 2250
+    let shifted = cue_shift(input, false, -1000)
+    assert shifted.contains("00:00:00,000 --> 00:00:01,000\nسطر\nثان")
+    assert cue_times(shifted, false, 0, 2500) == times
+}
+
+test "ASS and SSA style fields, commas and centiseconds" {
+    let input = "[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.01,0:00:02.25,{\\i1}النص, text\n"
+    let shifted = cue_shift(input, true, 250)
+    assert shifted.contains("0:00:01.26,0:00:02.50,{\\i1}النص, text")
+    assert !cue_shift(input, true, -2250).contains("Dialogue:")
+    assert cue_times(input, true, -1250, 5000)[0] == 500
+}
+
+test "WEBVTT cue attributes and short timestamps" {
+    let input = "WEBVTT\n\nNOTE skip me\n\nidentifier\n00:01.05 --> 00:02.5 align:start\nكلمة"
+    let output = cue_shift(input, false, 1)
+    assert output.contains("identifier\n00:00:01.051 --> 00:00:02.501 align:start\nكلمة")
+    assert cue_times(output, false, 0, 8000)[0] == 1776
+}
+
